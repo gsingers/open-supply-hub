@@ -14,6 +14,13 @@ import {
     failFetchSuggestions,
     clearSuggestions,
 } from '../actions/searchUx';
+import { completeFetchFacilities } from '../actions/facilities';
+
+const facetsFrom = data => ({
+    data: data.available ? data : null,
+    fetching: false,
+    unavailable: !data.available,
+});
 
 const initialState = Object.freeze({
     facets: Object.freeze({
@@ -22,7 +29,6 @@ const initialState = Object.freeze({
         // The server could not count (OpenSearch down or an unsupported
         // filter): the panel shows values without counts.
         unavailable: false,
-        qs: '',
     }),
     // Groups the user opened or closed (others use their defaults).
     open: Object.freeze({}),
@@ -40,17 +46,13 @@ export default createReducer(
     {
         [startFetchFacets]: state =>
             update(state, { facets: { fetching: { $set: true } } }),
-        [completeFetchFacets]: (state, { data, qs }) =>
-            update(state, {
-                facets: {
-                    $set: {
-                        data: data.available ? data : null,
-                        fetching: false,
-                        unavailable: !data.available,
-                        qs,
-                    },
-                },
-            }),
+        [completeFetchFacets]: (state, { data }) =>
+            update(state, { facets: { $set: facetsFrom(data) } }),
+        // Counts that came with the list page, from the same search.
+        [completeFetchFacilities]: (state, { data }) =>
+            data && data.facets
+                ? update(state, { facets: { $set: facetsFrom(data.facets) } })
+                : state,
         [failFetchFacets]: state =>
             update(state, {
                 facets: {

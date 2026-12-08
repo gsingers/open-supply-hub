@@ -7,6 +7,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from api.facility_search import backend
+from api.facility_search.ux import assets
 
 FACETS = '/api/map-search/facets/'
 SUGGEST = '/api/map-search/suggest/'
@@ -58,7 +59,7 @@ class SearchUxOnTest(TestCase):
         self.assertIn('max-age', response['Cache-Control'])
         body = self.os.search_template.call_args.kwargs
         self.assertEqual(body['params'],
-                         {'search_pipeline': 'facilities-ux-search-v1'})
+                         {'search_pipeline': assets.search_pipeline_id()})
 
     def test_repeated_requests_are_served_from_cache(self):
         self.os.search_template.return_value = EMPTY_FACETS

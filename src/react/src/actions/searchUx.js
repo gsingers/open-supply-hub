@@ -18,11 +18,10 @@ import {
     RELEVANCE_SORT,
     SUGGESTION_KIND_FACET,
     SUGGEST_URL,
-    isFacetOpen,
     isSelected,
+    openFacetKeys,
     searchQueryString,
     toggleOption,
-    visibleFacets,
 } from '../util/searchUx';
 
 export const startFetchFacets = createAction('START_FETCH_SEARCH_UX_FACETS');
@@ -69,10 +68,6 @@ const startRequest = kind => {
 const isAbort = error =>
     error && (error.name === 'CanceledError' || error.code === 'ERR_CANCELED');
 
-const facetKeysFor = ({ embeddedMap: { embed, config }, searchUx, filters }) =>
-    visibleFacets(embed, (config && config.extended_fields) || [])
-        .filter(facet => isFacetOpen(searchUx.open, facet, filters))
-        .map(facet => facet.key);
 
 function fetchExpandedFacet(key) {
     return (dispatch, getState) => {
@@ -90,20 +85,30 @@ function fetchExpandedFacet(key) {
     };
 }
 
+// Expanded groups show a longer value list, fetched on its own.
+function refreshExpandedFacets() {
+    return (dispatch, getState) => {
+        const { expanded } = getState().searchUx;
+        Object.keys(expanded)
+            .filter(key => expanded[key])
+            .forEach(key => dispatch(fetchExpandedFacet(key)));
+    };
+}
+
+// Facet counts alone. Normally they come with the list page (see
+// listFacetQuery); this is for when the page was fetched without them.
 export function fetchFacets() {
     return (dispatch, getState) => {
         const state = getState();
         const qs = searchQueryString(state.filters, state.embeddedMap.embed, {
-            facet: facetKeysFor(state),
+            facet: openFacetKeys(state),
             facet_size: String(FACET_PAGE_SIZE),
         });
         dispatch(startFetchFacets());
-        Object.keys(state.searchUx.expanded)
-            .filter(key => state.searchUx.expanded[key])
-            .forEach(key => dispatch(fetchExpandedFacet(key)));
+        dispatch(refreshExpandedFacets());
         return apiRequest
             .get(`${FACETS_URL}?${qs}`, { signal: startRequest('facets') })
-            .then(({ data }) => dispatch(completeFetchFacets({ data, qs })))
+            .then(({ data }) => dispatch(completeFetchFacets({ data })))
             .catch(error => {
                 if (!isAbort(error)) {
                     // The panel falls back to values without counts.
@@ -163,7 +168,8 @@ export function fetchSuggestions(q) {
 }
 
 // Runs the search for the current filters without leaving the page:
-// list, count, extent (and so the map) plus the facet counts.
+// list, count, extent (and so the map) and the open facets' counts, all
+// from one search.
 export function runInstantSearch({ vectorTilesAreActive }) {
     return dispatch => {
         dispatch(
@@ -176,7 +182,8 @@ export function runInstantSearch({ vectorTilesAreActive }) {
                 activateFacilitiesTab: false,
             }),
         );
-        return dispatch(fetchFacets());
+        // The open groups' counts come back with the page.
+        return dispatch(refreshExpandedFacets());
     };
 }
 

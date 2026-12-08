@@ -493,7 +493,7 @@ MAP_SEARCH_UX_ENABLED = os.getenv(
 # Version of the stored search templates and pipelines to use; a
 # relevance change installs a new version beside the old one.
 MAP_SEARCH_UX_ASSET_VERSION = int(
-    os.getenv('MAP_SEARCH_UX_ASSET_VERSION', 1))
+    os.getenv('MAP_SEARCH_UX_ASSET_VERSION', 2))
 # Seconds the facet and suggestion responses are cached (memcached and
 # CloudFront via Cache-Control).
 MAP_SEARCH_UX_CACHE_SECONDS = int(

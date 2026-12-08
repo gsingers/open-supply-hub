@@ -100,6 +100,22 @@ class SearchUxLiveTest(LiveIndexMixin, FacilityFactoryMixin, TestCase):
         self.assertEqual(result['filters'][0]['label'], 'Bangladesh')
         self.assertEqual(result['filters'][0]['count'], 2)
 
+    def test_list_and_facets_come_from_one_search(self):
+        chosen = facets.requested_facets(['countries'], embed=False)
+        plan = plan_search(
+            QueryDict('countries=IN'), None, 0, 50,
+            facet_request=facets.FacetRequest(facets=chosen, size=10))
+        result = execute(self.client, plan, timeout=10)
+
+        self.assertEqual(result.total, 2)
+        self.assertEqual(sorted(self.names(result)),
+                         ['Blue Denim Works', 'Denim Mills Limited'])
+        self.assertEqual(result.facets['total'], 2)
+        counts = {v['value']: v['count']
+                  for v in result.facets['facets']['countries']['values']}
+        self.assertEqual(counts, {'IN': 2, 'BD': 2, 'VN': 2})
+        self.assertIsNotNone(result.extent)
+
     def test_best_match_grid_tile_counts_what_the_list_shows(self):
         from api.facility_search.tiles import grid_tile
         from api.facility_search.ux.relevance import count_template_params

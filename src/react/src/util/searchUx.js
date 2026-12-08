@@ -224,6 +224,26 @@ export const searchQueryString = (filters, embed, extra = {}) => {
     return [base, more].filter(Boolean).join('&');
 };
 
+// Facets whose counts the sidebar shows: the visible, open groups.
+export const openFacetKeys = ({ embeddedMap, searchUx, filters }) =>
+    visibleFacets(
+        embeddedMap.embed,
+        (embeddedMap.config && embeddedMap.config.extended_fields) || [],
+    )
+        .filter(facet => isFacetOpen(searchUx.open, facet, filters))
+        .map(facet => facet.key);
+
+// The `facet` params that make /api/facilities/ count the open facets in
+// the same search as the page (one snapshot, so the list, total and
+// counts always agree). Empty when the search UX is off.
+export const listFacetQuery = state =>
+    isSearchUxActive(state.featureFlags && state.featureFlags.flags)
+        ? querystring.stringify({
+              facet: openFacetKeys(state),
+              facet_size: String(FACET_PAGE_SIZE),
+          })
+        : '';
+
 // [{ text, hit }] pieces of a server-highlighted string. Rendered as text
 // nodes, so the underlying value can never inject markup.
 export const splitHighlight = highlighted => {
@@ -265,11 +285,21 @@ export const facetValueLabel = (facetKey, value, labelMaps) => {
     return String(value);
 };
 
-export const optionsToLabelMap = options =>
-    (options || []).reduce(
-        (acc, option) => ({ ...acc, [option.value]: option.label }),
-        {},
-    );
+// Option lists are store arrays replaced only on refetch, so the map is
+// cached per array: callers can build it on every render.
+const labelMapCache = new WeakMap();
+
+export const optionsToLabelMap = options => {
+    if (!options) return {};
+    if (!labelMapCache.has(options)) {
+        const map = {};
+        options.forEach(option => {
+            map[option.value] = option.label;
+        });
+        labelMapCache.set(options, map);
+    }
+    return labelMapCache.get(options);
+};
 
 const sameValue = (a, b) => String(a) === String(b);
 

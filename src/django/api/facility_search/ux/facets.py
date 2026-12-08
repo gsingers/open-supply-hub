@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence
 
 from api.constants import FacilitiesQueryParams as P
-from api.facility_search.query import flatten
+from api.facility_search.query import build_sort, flatten
 from api.facility_search.ux import assets
-from api.facility_search.ux.relevance import RELEVANCE
+from api.facility_search.ux.relevance import RELEVANCE, SCORED_SORT
 from api.facility_search.ux.text import filter_groups, scored_text, text_params
 from api.helpers.helpers import clean
 
@@ -53,6 +53,14 @@ FACETS = (
     Facet('claim_status', 'claim_status', 'claim_status', P.CLAIM_STATUS),
 )
 FACETS_BY_KEY = {facet.key: facet for facet in FACETS}
+
+
+@dataclass(frozen=True)
+class FacetRequest:
+    """Facet counts asked for alongside a list page."""
+    facets: List[Facet]
+    size: int = DEFAULT_SIZE
+    allowed_contributors: Optional[Sequence[int]] = None
 
 
 def requested_facets(keys: Iterable[str], embed: bool) -> List[Facet]:
@@ -129,6 +137,33 @@ def template_params(params, sort_by: Optional[str], facets: List[Facet],
         'suggest': text is not None,
         **text_params(params, text),
     }
+
+
+def list_template_params(params, sort_by: Optional[str], offset: int,
+                         size: int, list_aggs: dict,
+                         request: FacetRequest) -> dict:
+    """
+    The list page and its facet counts as one search. The text is the
+    query and every filter group the post_filter, so the facet
+    aggregations see the text matches and leave out what they need,
+    while the hits, the total and `list_aggs` (nested under `_total`)
+    describe the filtered results. One snapshot: they always agree.
+    Raises UnsupportedQuery.
+    """
+    template = template_params(params, sort_by, request.facets,
+                               request.size, request.allowed_contributors)
+    total = template['aggs']['_total']
+    total['aggs'] = list_aggs
+    scored = template['has_text']
+    template.update({
+        'from': offset,
+        'size': size,
+        'sort': SCORED_SORT if scored else build_sort(sort_by),
+        'highlight': scored,
+        'has_post_filter': True,
+        'post_filter': total['filter'],
+    })
+    return template
 
 
 def _buckets(agg: dict) -> List[dict]:

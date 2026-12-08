@@ -125,3 +125,42 @@ class ParseTest(TestCase):
     def test_no_suggestion_is_none(self):
         response = {'aggregations': {'_total': {'doc_count': 3}}}
         self.assertIsNone(facets.parse(response, [])['did_you_mean'])
+
+
+class ListWithFacetsTest(TestCase):
+    """The list page and its facet counts as one search."""
+
+    def plan(self, query_string, sort_by=None, offset=0):
+        from api.facility_search.search import plan_search
+        return plan_search(
+            params(query_string), sort_by, offset, 50,
+            facet_request=facets.FacetRequest(
+                facets=by_key(['countries', 'sectors']), size=10))
+
+    def test_filters_move_to_the_post_filter_so_counts_can_ignore_them(self):
+        template = self.plan('countries=IN&sectors=Apparel').template_params
+        self.assertEqual(template['filters'], [])
+        self.assertTrue(template['has_post_filter'])
+        self.assertEqual(template['post_filter'],
+                         template['aggs']['_total']['filter'])
+        self.assertIn('f_countries', template['aggs'])
+        self.assertEqual((template['from'], template['size']), (0, 50))
+
+    def test_list_aggregations_describe_the_filtered_results(self):
+        template = self.plan('countries=IN').template_params
+        self.assertIn('extent', template['aggs']['_total']['aggs'])
+        self.assertNotIn('extent', template['aggs'])
+
+    def test_sort_follows_the_request(self):
+        default = self.plan('countries=IN').template_params
+        self.assertNotIn('_score', default['sort'])
+        self.assertFalse(default['highlight'])
+        scored = self.plan('q=denim', sort_by='relevance').template_params
+        self.assertEqual(scored['sort'][0], '_score')
+        self.assertTrue(scored['highlight'])
+
+    def test_no_facets_keeps_the_plain_search(self):
+        from api.facility_search.search import plan_search
+        plan = plan_search(params('countries=IN'), None, 0, 50)
+        self.assertIsNotNone(plan.body)
+        self.assertIsNone(plan.facets)

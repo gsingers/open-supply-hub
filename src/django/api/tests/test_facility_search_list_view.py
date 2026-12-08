@@ -222,3 +222,16 @@ class ShadowQueueTest(TestCase):
             future.result(timeout=5)
 
         self.assertEqual(shadow._slots._value, free_before)
+
+
+class ListFacetsWindowTest(TestCase):
+    """Facet counts are computed for the first page only."""
+
+    def test_only_the_first_page_counts_facets(self):
+        from api.facility_search import list_view
+        with patch.object(list_view, 'facet_request',
+                          return_value='asked') as asked:
+            self.assertEqual(list_view._facets_for('req', 0, 50), 'asked')
+            self.assertIsNone(list_view._facets_for('req', 50, 50))
+            self.assertIsNone(list_view._facets_for('req', 0, 250))
+        asked.assert_called_once_with('req')

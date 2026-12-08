@@ -3,6 +3,8 @@ import {
     HIGHLIGHT_PRE,
     facetValueLabel,
     isSelected,
+    optionsToLabelMap,
+    listFacetQuery,
     searchQueryString,
     splitHighlight,
     stripHighlight,
@@ -130,5 +132,63 @@ describe('searchQueryString', () => {
         expect(qs).toBe(
             'countries=IN&facet=countries&facet=sectors&facet_size=10',
         );
+    });
+});
+
+describe('optionsToLabelMap', () => {
+    const many = Array.from({ length: 20000 }, (_, i) => ({
+        value: i,
+        label: `Contributor ${i}`,
+    }));
+
+    it('maps values to labels', () => {
+        expect(
+            optionsToLabelMap([
+                { value: 'BD', label: 'Bangladesh' },
+                { value: 7, label: 'Seven' },
+            ]),
+        ).toEqual({ BD: 'Bangladesh', 7: 'Seven' });
+        expect(optionsToLabelMap(null)).toEqual({});
+    });
+
+    // The contributor list has ~11k options; a quadratic build froze
+    // the page for seconds on every filter change.
+    it('builds a large map in linear time', () => {
+        const start = Date.now();
+        const map = optionsToLabelMap(many);
+        expect(Date.now() - start).toBeLessThan(500);
+        expect(map[19999]).toBe('Contributor 19999');
+    });
+
+    it('reuses the map for the same options array', () => {
+        expect(optionsToLabelMap(many)).toBe(optionsToLabelMap(many));
+    });
+});
+
+describe('listFacetQuery', () => {
+    const state = (flags, open = {}) => ({
+        featureFlags: { flags },
+        embeddedMap: { embed: false, config: {} },
+        searchUx: { open },
+        filters: { countries: [{ value: 'BD', label: 'Bangladesh' }] },
+    });
+
+    it('asks the list for counts of the open facets', () => {
+        const qs = listFacetQuery(state({ map_search_ux: true }));
+        expect(qs).toContain('facet=countries');
+        expect(qs).toContain('facet=sectors');
+        expect(qs).not.toContain('facet=contributors');
+        expect(qs).toContain('facet_size=10');
+    });
+
+    it('includes groups the user opened', () => {
+        const qs = listFacetQuery(
+            state({ map_search_ux: true }, { contributors: true }),
+        );
+        expect(qs).toContain('facet=contributors');
+    });
+
+    it('is empty when the search UX is off', () => {
+        expect(listFacetQuery(state({}))).toBe('');
     });
 });

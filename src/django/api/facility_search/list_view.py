@@ -12,6 +12,8 @@ from typing import List, Optional
 
 from api.facility_search import backend, outbox, shadow
 from api.facility_search.query import UnsupportedQuery
+from api.facility_search.ux.assets import MAX_PAGE_SIZE
+from api.facility_search.ux.views import facet_request
 from api.facility_search.search import (
     count_documents,
     MAX_RESULT_WINDOW,
@@ -53,6 +55,9 @@ class OpenSearchPage:
     extent: Optional[Extent]
     anonymised_only: bool
     highlights: dict
+    # {'available': True, total, facets, relaxations, did_you_mean} when
+    # the request asked for facet counts (`facet` params).
+    facets: Optional[dict] = None
 
 
 def _page_window(view, request):
@@ -69,14 +74,27 @@ def _page_window(view, request):
     return offset, size
 
 
+def _facets_for(request, offset: int, size: int):
+    """
+    The facets to count with this page. Only the first page: later pages
+    (infinite scroll follows the `next` link, which keeps the `facet`
+    params) would compute counts nobody reads. A page larger than the
+    search pipeline's cap is fetched without facets rather than cut short.
+    """
+    if offset != 0 or size > MAX_PAGE_SIZE:
+        return None
+    return facet_request(request)
+
+
 def opensearch_list_page(view, request, sort_by, flagged):
     window = _page_window(view, request)
     if window is None:
         return None
     offset, size = window
+    facets_asked = _facets_for(request, offset, size)
     try:
         plan = plan_search(request.query_params, sort_by, offset, size,
-                           flagged.contributor_ids)
+                           flagged.contributor_ids, facets_asked)
     except UnsupportedQuery as reason:
         log.info('[Map OpenSearch] Postgres serves this search: %s', reason)
         return None
@@ -105,8 +123,10 @@ def opensearch_list_page(view, request, sort_by, flagged):
     anonymised_only = (bool(flagged.contributor_ids)
                        and not result.has_downloadable
                        and result.total > 0)
+    facets = (None if result.facets is None
+              else {'available': True, **result.facets})
     return OpenSearchPage(page, result.extent, anonymised_only,
-                          result.highlights)
+                          result.highlights, facets)
 
 
 def shadow_list_search(view, request, sort_by, flagged, page_rows, total,

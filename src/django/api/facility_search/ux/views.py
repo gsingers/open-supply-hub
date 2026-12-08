@@ -113,6 +113,22 @@ def _facet_size(request) -> int:
     return max(1, min(size, facet_counts.MAX_SIZE))
 
 
+def facet_request(request):
+    """
+    The facets /api/facilities/ should count with its page (`facet`
+    params), or None: none asked, or the search UX is off.
+    """
+    params = request.query_params
+    if 'facet' not in params or not backend.ux_switched_on():
+        return None
+    return facet_counts.FacetRequest(
+        facets=facet_counts.requested_facets(
+            params.getlist('facet'), embed='embed' in params),
+        size=_facet_size(request),
+        allowed_contributors=_allowed_contributors(request),
+    )
+
+
 @api_view(['GET'])
 @permission_classes((AllowAny,))
 @throttle_classes([SearchUxThrottle])

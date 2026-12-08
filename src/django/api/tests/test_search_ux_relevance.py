@@ -84,7 +84,7 @@ class TemplateSourceTest(TestCase):
         # Render with the text present: drop inverted sections entirely.
         text = re.sub(r'\{\{\^(\w+)\}\}.*?\{\{/\1\}\}', '', text,
                       flags=re.S)
-        for section in ('has_text', 'highlight', 'suggest'):
+        for section in ('has_text', 'highlight', 'suggest', 'has_post_filter'):
             text = text.replace('{{#%s}}' % section, '')
             text = text.replace('{{/%s}}' % section, '')
         return json.loads(text)
@@ -94,9 +94,11 @@ class TemplateSourceTest(TestCase):
             'from': 0, 'size': 10, 'filters': [], 'sort': ['_score'],
             'aggs': {}, 'q': 'denim',
             'text_fallback': {'match_none': {}},
+            'post_filter': {'bool': {'filter': []}},
         })
         self.assertEqual(body['query']['bool']['minimum_should_match'], 0)
         self.assertIn('did_you_mean', body['suggest'])
+        self.assertEqual(body['post_filter'], {'bool': {'filter': []}})
 
     def test_suggest_template_renders_to_valid_json(self):
         body = self.render(assets.SUGGEST_TEMPLATE_SOURCE, {
@@ -106,7 +108,6 @@ class TemplateSourceTest(TestCase):
 
     def test_sort_key_matches_the_collation_normalizer(self):
         self.assertEqual(sort_key('Dénim-Mill Ltd.'), 'denimmillltd')
-
 
 
 class HydrateTest(FacilityFactoryMixin, TestCase):

@@ -12,7 +12,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from api.facility_search.index_definition import read_alias
 from api.facility_search.query import build_query, build_sort
-from api.facility_search.ux import relevance
+from api.facility_search.ux import facets as facet_counts, relevance
 from api.models.facility.facility_index import FacilityIndex
 
 # index.max_result_window: deeper pages stay on Postgres.
@@ -29,6 +29,8 @@ class SearchPlan:
     """
     body: Optional[dict] = None
     template_params: Optional[dict] = None
+    # Facets counted in the same search (template only).
+    facets: Optional[List[facet_counts.Facet]] = None
 
 
 @dataclass
@@ -39,11 +41,18 @@ class SearchResult:
     has_downloadable: Optional[bool]
     # {os_id: {field: fragment}}; scored searches only.
     highlights: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    # Parsed facet counts (search UX), when the plan asked for them.
+    facets: Optional[dict] = None
 
 
 def plan_search(params, sort_by: Optional[str], offset: int, size: int,
-                anonymised_ids: Iterable[int] = ()) -> SearchPlan:
-    """Build the request body. Raises UnsupportedQuery."""
+                anonymised_ids: Iterable[int] = (),
+                facet_request: Optional[facet_counts.FacetRequest] = None,
+                ) -> SearchPlan:
+    """
+    Build the request body, or the template parameters when the search is
+    scored or facets are counted with it. Raises UnsupportedQuery.
+    """
     aggs = {'extent': {'geo_bounds': {'field': 'location',
                                       'wrap_longitude': False}}}
     anonymised_ids = sorted(anonymised_ids)
@@ -53,6 +62,11 @@ def plan_search(params, sort_by: Optional[str], offset: int, size: int,
         aggs['downloadable'] = {'terms': {
             'field': 'contributors_id', 'exclude': anonymised_ids, 'size': 1,
         }}
+    if facet_request is not None:
+        return SearchPlan(
+            template_params=facet_counts.list_template_params(
+                params, sort_by, offset, size, aggs, facet_request),
+            facets=facet_request.facets)
     if relevance.wants_relevance(params, sort_by):
         return SearchPlan(template_params=relevance.list_template_params(
             params, offset, size, aggs))
@@ -85,6 +99,11 @@ def execute(client, plan: SearchPlan, timeout: float) -> SearchResult:
         response = client.search(index=read_alias(), body=plan.body,
                                  request_timeout=timeout)
     aggregations = response.get('aggregations', {})
+    facets = None
+    if plan.facets is not None:
+        facets = facet_counts.parse(response, plan.facets)
+        # The list aggregations are nested under the filtered total.
+        aggregations = aggregations['_total']
     downloadable = aggregations.get('downloadable')
     return SearchResult(
         total=response['hits']['total']['value'],
@@ -93,6 +112,7 @@ def execute(client, plan: SearchPlan, timeout: float) -> SearchResult:
         has_downloadable=(None if downloadable is None
                           else bool(downloadable['buckets'])),
         highlights=relevance.parse_highlights(response['hits']['hits']),
+        facets=facets,
     )
 
 

@@ -83,6 +83,9 @@ SEARCH_TEMPLATE_SOURCE = '''{
   }},
   "sort": {{#toJson}}sort{{/toJson}},
   "aggs": {{#toJson}}aggs{{/toJson}}
+  {{#has_post_filter}},
+  "post_filter": {{#toJson}}post_filter{{/toJson}}
+  {{/has_post_filter}}
   {{#highlight}},
   "highlight": {
     "pre_tags": ["%(pre)s"], "post_tags": ["%(post)s"],
