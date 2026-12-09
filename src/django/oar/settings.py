@@ -478,10 +478,24 @@ OPENSEARCH_POOL_MAXSIZE = int(os.getenv('OPENSEARCH_POOL_MAXSIZE', 25))
 # Concrete indices are <alias>-v<N>; a rebuild marks one <alias>-building.
 FACILITIES_SEARCH_INDEX = os.getenv('FACILITIES_SEARCH_INDEX', 'facilities')
 
-# /map requests use a tighter per-request timeout than the client
-# default, so a slow cluster falls back to Postgres quickly.
+# /map on OpenSearch (behind the map_opensearch_* waffle switches). Map
+# requests use a tighter per-request timeout than the client default, so
+# a slow cluster falls back to Postgres quickly.
 MAP_OPENSEARCH_REQUEST_TIMEOUT_SECONDS = float(
     os.getenv('MAP_OPENSEARCH_REQUEST_TIMEOUT_SECONDS', 2)
+)
+# After this many consecutive OpenSearch failures in one process, skip
+# OpenSearch for MAP_OPENSEARCH_BREAKER_COOLDOWN_SECONDS.
+MAP_OPENSEARCH_BREAKER_THRESHOLD = int(
+    os.getenv('MAP_OPENSEARCH_BREAKER_THRESHOLD', 5)
+)
+MAP_OPENSEARCH_BREAKER_COOLDOWN_SECONDS = float(
+    os.getenv('MAP_OPENSEARCH_BREAKER_COOLDOWN_SECONDS', 30)
+)
+# Share of cache-missed /api/facilities/ requests that also run the
+# OpenSearch query in shadow mode.
+MAP_OPENSEARCH_SHADOW_SAMPLE_RATE = float(
+    os.getenv('MAP_OPENSEARCH_SHADOW_SAMPLE_RATE', 0.05)
 )
 
 WAFFLE_CACHE_NAME = 'waffle'
