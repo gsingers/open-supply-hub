@@ -54,8 +54,9 @@ This project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html
     * The `facilities` alias points at `facilities-v<N>`, whose documents mirror `api_facilityindex` one to one. Names are folded exactly as Postgres `UPPER(UNACCENT())` folds them, so free-text matches can be the same on both backends.
     * `opensearch_facility_indexer` drains the outbox into the index. Entries the index rejects are parked after 5 attempts, and the rest keep flowing.
     * `rebuild_facilities_search_index` builds a new index version and swaps the alias. `--point-alias-to` together with `--accept-stale` rolls back.
-* [Improvement] `/map` search can now be served from the `facilities` index instead of Postgres/PostGIS. Each part sits behind its own switch, all off by default, so nothing changes on deploy.
+* [Improvement] `/map` search and grid tiles can now be served from the `facilities` index instead of Postgres/PostGIS. Each part sits behind its own switch, all off by default, so nothing changes on deploy.
     * `map_opensearch_search` serves the `GET /api/facilities/` list, count and extent from the index. Page rows are still loaded from Postgres, so the response format doesn't change.
+    * `map_opensearch_tiles` serves `/tile/facilitygrid/` from an OpenSearch hex-grid aggregation, encoded as the same vector tile format.
     * Some requests always stay on Postgres: `embed`, `partner_contributor`, free-text `facility_type`/`processing_type`, a non-simple `boundary`, `native_language_name` values containing array syntax, pages past 10,000 results, and a `q` that matches no name but has a word Postgres can retry approximately (pg_trgm word similarity, which the index does not reproduce).
     * `map_opensearch_shadow` keeps Postgres serving and compares a sample of requests against OpenSearch, logging any differences.
     * Any OpenSearch error or timeout (2 s by default) falls back to Postgres for that request. After 5 consecutive failures, a per-process circuit breaker skips OpenSearch for 30 s.
