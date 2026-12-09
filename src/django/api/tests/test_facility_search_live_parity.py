@@ -8,7 +8,11 @@ from django.http import QueryDict
 from django.test import TestCase
 
 from api.facility_search.rebuild import rebuild
-from api.facility_search.search import execute, plan_search
+from api.facility_search.search import (
+    execute,
+    plan_search,
+    typo_fallback_applies,
+)
 from api.models.facility.facility_index import FacilityIndex
 from api.tests.facility_search_helpers import FacilityFactoryMixin
 from api.tests.opensearch_live import LiveIndexMixin, requires_opensearch
@@ -20,6 +24,11 @@ NAMES = [
     # Folding edge cases found on the full dataset: decomposed accents,
     # one-to-many folds and symbols UNACCENT rewrites.
     'I\u0307stanbul Tekstil', 'Grosse Strasse', 'Straße Mode',
+    # Per-word matching and unit numbers (upstream OSDEV-3790, -3907):
+    # "IV" inside "Private" must not count as a roman four, and a
+    # standalone "(I)" is not unit one.
+    'Texport Unit 4', 'Unit IV Plant', 'Brandix Unit I', 'Private Mill',
+    'Delta (I) Mill', 'Unit_XVI Works',
     'Æble Fabrik', 'Øster Mill', 'Brand® Mill', 'Ä\u0308rmel Gmbh',
 ]
 
@@ -30,6 +39,9 @@ QUERIES = [
     'q=istanbul', 'q=Istan', 'q=strasse', 'q=STRAßE', 'q=ss', 'q=aeble',
     'q=Æb', 'q=ble', 'q=oster', 'q=(R)', 'q=d® m', 'q=d(r) m', 'q=armel',
     'q=ä',
+    'q=plant textile', 'q=3 plant', 'q=unit 4', 'q=unit iv', 'q=iv',
+    'q=4', 'q=unit 1', 'q=1 unit', 'q=i', 'q=unit 16', 'q=xvi',
+    'q=  mill   unit ', 'name=unit 4', 'name=plant textile',
     'sort_by=name_asc', 'sort_by=name_desc', 'sort_by=contributors_asc',
     'countries=TR', 'countries=VN&countries=TR',
     'boundary={"type":"Polygon","coordinates":'
@@ -67,3 +79,22 @@ class LiveParityTest(LiveIndexMixin, FacilityFactoryMixin, TestCase):
                 expected = self.legacy(params)
                 self.assertEqual(result.total, len(expected))
                 self.assertEqual(result.ids, expected)
+                if expected:
+                    self.assertFalse(typo_fallback_applies(plan, result))
+
+    def test_typo_is_left_to_postgres(self):
+        # Postgres retries a no-match q approximately (pg_trgm), which the
+        # index does not reproduce, so that request must go to Postgres.
+        params = QueryDict('q=texoport')
+        self.assertTrue(self.legacy(params))
+        plan = plan_search(params, None, 0, 50)
+        result = execute(self.client, plan, timeout=10)
+        self.assertEqual(result.total, 0)
+        self.assertTrue(typo_fallback_applies(plan, result))
+
+    def test_exact_match_never_needs_the_typo_fallback(self):
+        params = QueryDict('q=texport')
+        plan = plan_search(params, None, 0, 50)
+        result = execute(self.client, plan, timeout=10)
+        self.assertEqual(result.ids, self.legacy(params))
+        self.assertFalse(typo_fallback_applies(plan, result))

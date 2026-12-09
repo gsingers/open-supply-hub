@@ -14,7 +14,12 @@ from typing import List, Optional
 from django.conf import settings
 
 from api.facility_search import backend
-from api.facility_search.search import Extent, SearchPlan, execute
+from api.facility_search.search import (
+    Extent,
+    SearchPlan,
+    execute,
+    typo_fallback_applies,
+)
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +61,9 @@ def compare(plan: SearchPlan, legacy: LegacyResult, query_string: str,
         log.warning('[Map OpenSearch shadow] %s', json.dumps(report))
         return report
     backend.breaker.record_success()
+    if typo_fallback_applies(plan, result):
+        # Serving would have handed this search to Postgres as well.
+        return {'query': query_string, 'routed': 'q: approximate retry'}
     report = {
         'query': query_string,
         'postgres_ms': round(legacy.seconds * 1000, 1),

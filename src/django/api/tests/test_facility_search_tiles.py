@@ -10,6 +10,7 @@ from waffle.testutils import override_switch
 
 from api.facility_search import backend
 from api.facility_search.mvt import encode_point_layer
+from api.facility_search.query import UnsupportedQuery
 from api.facility_search.rebuild import rebuild
 from api.facility_search.tiles import (
     encode_grid_buckets,
@@ -252,3 +253,15 @@ class LiveGridTileTest(LiveIndexMixin, FacilityFactoryMixin, TestCase):
         self.assertEqual(
             [f['properties']['count']
              for f in filtered['facilitygrid']['features']], [1])
+
+    def test_a_q_matching_no_name_is_left_to_postgis(self):
+        from django.http import QueryDict
+        self.create_facility(name='Texport Unit 4', location=Point(10, 20))
+        rebuild(self.client, replicas=0, report=lambda _: None)
+
+        # A typo: Postgres retries it approximately, so PostGIS draws it.
+        with self.assertRaises(UnsupportedQuery):
+            grid_tile(self.client, QueryDict('q=texoport'), 0, 0, 0,
+                      timeout=10)
+        # A name match anywhere means no retry, even in an empty tile.
+        grid_tile(self.client, QueryDict('q=texport'), 3, 0, 0, timeout=10)

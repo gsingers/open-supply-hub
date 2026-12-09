@@ -17,7 +17,12 @@ import mercantile
 from api.facility_search import backend
 from api.facility_search.index_definition import read_alias
 from api.facility_search.mvt import EXTENT, encode_point_layer
-from api.facility_search.query import UnsupportedQuery, build_filters
+from api.facility_search.query import (
+    UnsupportedQuery,
+    build_filters,
+    name_match_query,
+    typo_retry_possible,
+)
 from api.facility_search.ux import relevance
 
 log = logging.getLogger(__name__)
@@ -106,8 +111,27 @@ def encode_grid_buckets(buckets: List[dict], z: int, x: int,
     return encode_point_layer(GRID_LAYER, features)
 
 
+def _needs_typo_retry(client, params, timeout: float) -> bool:
+    """
+    A tile alone cannot tell whether q matched nothing at all, so a q
+    Postgres could retry approximately is probed for any name match.
+    """
+    if not typo_retry_possible(params, params.get('sort_by')):
+        return False
+    response = client.search(index=read_alias(), body={
+        'size': 0,
+        'track_total_hits': 1,
+        'terminate_after': 1,
+        'query': name_match_query(params),
+    }, request_timeout=timeout)
+    return response['hits']['total']['value'] == 0
+
+
 def grid_tile(client, params, z: int, x: int, y: int,
               timeout: float) -> bytes:
+    """Raises UnsupportedQuery for params only Postgres can answer."""
+    if _needs_typo_retry(client, params, timeout):
+        raise UnsupportedQuery('q: approximate retry')
     if relevance.wants_relevance(params, params.get('sort_by')):
         # Search UX "Best match": the map shows what the list shows.
         response = relevance.execute_template(

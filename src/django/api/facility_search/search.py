@@ -11,7 +11,11 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from api.facility_search.index_definition import read_alias
-from api.facility_search.query import build_query, build_sort
+from api.facility_search.query import (
+    build_query,
+    build_sort,
+    typo_retry_possible,
+)
 from api.facility_search.ux import facets as facet_counts, relevance
 from api.models.facility.facility_index import FacilityIndex
 
@@ -31,6 +35,8 @@ class SearchPlan:
     template_params: Optional[dict] = None
     # Facets counted in the same search (template only).
     facets: Optional[List[facet_counts.Facet]] = None
+    # Postgres retries q approximately when it matches nothing.
+    typo_retry: bool = False
 
 
 @dataclass
@@ -62,15 +68,16 @@ def plan_search(params, sort_by: Optional[str], offset: int, size: int,
         aggs['downloadable'] = {'terms': {
             'field': 'contributors_id', 'exclude': anonymised_ids, 'size': 1,
         }}
+    typo_retry = typo_retry_possible(params, sort_by)
     if facet_request is not None:
         return SearchPlan(
             template_params=facet_counts.list_template_params(
                 params, sort_by, offset, size, aggs, facet_request),
-            facets=facet_request.facets)
+            facets=facet_request.facets, typo_retry=typo_retry)
     if relevance.wants_relevance(params, sort_by):
         return SearchPlan(template_params=relevance.list_template_params(
-            params, offset, size, aggs))
-    return SearchPlan(body={
+            params, offset, size, aggs), typo_retry=typo_retry)
+    return SearchPlan(typo_retry=typo_retry, body={
         'query': build_query(params),
         'sort': build_sort(sort_by),
         'from': offset,
@@ -147,3 +154,11 @@ def hydrate(ids: List[str], detail: bool = True) -> List[FacilityIndex]:
 
 def count_documents(client, timeout: float) -> int:
     return client.count(index=read_alias(), request_timeout=timeout)['count']
+
+
+def typo_fallback_applies(plan: SearchPlan, result: SearchResult) -> bool:
+    """
+    Postgres would have retried this no-result `q` approximately, so
+    Postgres, not the index, has to answer it (see typo_retry_possible).
+    """
+    return plan.typo_retry and result.total == 0

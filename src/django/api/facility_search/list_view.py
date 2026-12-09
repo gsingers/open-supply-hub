@@ -21,6 +21,7 @@ from api.facility_search.search import (
     execute,
     hydrate,
     plan_search,
+    typo_fallback_applies,
 )
 
 log = logging.getLogger(__name__)
@@ -105,6 +106,10 @@ def opensearch_list_page(view, request, sort_by, flagged):
         log.warning('[Map OpenSearch] Falling back to Postgres: %s', error)
         return None
     backend.breaker.record_success()
+    if typo_fallback_applies(plan, result):
+        log.info('[Map OpenSearch] Postgres serves this search: q matched '
+                 'no name, so Postgres retries it approximately')
+        return None
 
     detail = request.query_params.get('detail', '').lower() == 'true'
     rows = hydrate(result.ids, detail=detail)

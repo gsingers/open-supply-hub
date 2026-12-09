@@ -25,7 +25,10 @@ from rest_framework.response import Response
 
 from api.facility_search import backend
 from api.facility_search.index_definition import read_alias
-from api.facility_search.query import UnsupportedQuery
+from api.facility_search.query import (
+    UnsupportedQuery,
+    typo_retry_possible,
+)
 from api.facility_search.ux import facets as facet_counts
 from api.facility_search.ux import suggest as typeahead
 from api.services.contributor_masking_policy import ContributorMaskingPolicy
@@ -147,8 +150,14 @@ def map_search_facets(request):
         template = facet_counts.template_params(
             params, params.get('sort_by'), facets, _facet_size(request),
             _allowed_contributors(request))
-        return facet_counts.run(backend.client(), read_alias(), template,
+        data = facet_counts.run(backend.client(), read_alias(), template,
                                 facets, backend.request_timeout())
+        if data['total'] == 0 and typo_retry_possible(
+                params, params.get('sort_by')):
+            # The list comes from Postgres' approximate retry; counts from
+            # the index would describe a different result set.
+            raise UnsupportedQuery('q: approximate retry')
+        return data
 
     return _cached_or(request, 'facets', compute)
 

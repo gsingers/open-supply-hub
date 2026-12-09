@@ -86,6 +86,25 @@ class FacilitiesListBackendTest(FacilityFactoryMixin, TestCase):
         self.assertEqual(response.data['count'], 3)
 
     @override_switch(backend.SEARCH_SWITCH, active=True)
+    def test_a_q_matching_no_name_is_retried_by_postgres(self):
+        # "Gammma" matches nothing exactly; Postgres retries it with
+        # pg_trgm word similarity, which the index cannot do.
+        self.client_mock.search.return_value = os_response([], total=0)
+
+        response = self.get('?q=Gammma')
+
+        self.assertEqual(self.ids(response), [self.c.id])
+
+    @override_switch(backend.SEARCH_SWITCH, active=True)
+    def test_an_empty_result_without_a_retry_is_served(self):
+        self.client_mock.search.return_value = os_response([], total=0)
+
+        response = self.get('?q=zzz')
+
+        self.assertEqual(self.ids(response), [])
+        self.client_mock.search.assert_called_once()
+
+    @override_switch(backend.SEARCH_SWITCH, active=True)
     def test_opensearch_error_falls_back_to_postgres(self):
         self.client_mock.search.side_effect = ConnectionTimeout(
             'TIMEOUT', 'slow', None)

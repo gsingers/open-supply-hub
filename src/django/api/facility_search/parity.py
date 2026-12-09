@@ -16,6 +16,7 @@ from api.facility_search.search import (
     MAX_RESULT_WINDOW,
     execute,
     plan_search,
+    typo_fallback_applies,
 )
 from api.facility_search.shadow import extents_match
 
@@ -123,6 +124,9 @@ def compare_query(client, query: str, top: int = 50,
         result = execute(client, plan, timeout)
     except Exception as error:
         comparison.error = str(error)
+        return comparison
+    if typo_fallback_applies(plan, result):
+        comparison.routed = 'q: approximate retry'
         return comparison
     comparison.opensearch_count = result.total
     comparison.count_match = result.total == comparison.postgres_count

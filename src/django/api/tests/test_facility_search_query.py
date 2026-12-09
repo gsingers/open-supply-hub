@@ -6,6 +6,7 @@ from api.facility_search.query import (
     UnsupportedQuery,
     build_filters,
     build_sort,
+    typo_retry_possible,
 )
 from api.models import FacilityAlias
 from api.tests.facility_search_helpers import FacilityFactoryMixin
@@ -94,6 +95,65 @@ class FreeTextTest(TestCase):
 
     def test_name_behaves_like_q(self):
         self.assertEqual(filters('name=Textile'), filters('q=Textile'))
+
+    def test_every_word_must_match_in_any_order(self):
+        (clause,) = filters('q=hosiery  Interloop')
+
+        self.assertEqual(clause['bool']['should'][0], {'bool': {'filter': [
+            {'match_phrase': {'name_search.trigram': 'HOSIERY'}},
+            {'match_phrase': {'name_search.trigram': 'INTERLOOP'}},
+        ]}})
+
+    def test_arabic_unit_number_also_matches_roman_as_a_whole_word(self):
+        (clause,) = filters('q=4')
+
+        self.assertEqual(clause['bool']['should'][0]['bool']['should'], [
+            {'wildcard': {'name_search': {'value': '*4*'}}},
+            {'regexp': {'name_search': {
+                'value': '(.*[^A-Z0-9_])?IV([^A-Z0-9_].*)?',
+                'flags': 'NONE'}}},
+        ])
+
+    def test_roman_unit_number_also_matches_arabic_as_a_substring(self):
+        (clause,) = filters('q=xvi')
+
+        self.assertEqual(clause['bool']['should'][0]['bool']['should'], [
+            {'match_phrase': {'name_search.trigram': 'XVI'}},
+            {'wildcard': {'name_search': {'value': '*16*'}}},
+        ])
+
+    def test_one_matches_unit_i_only_when_the_query_says_unit(self):
+        (with_unit,) = filters('q=unit 1')
+        one = with_unit['bool']['should'][0]['bool']['filter'][1]
+        self.assertEqual(one['bool']['should'][1], {'regexp': {
+            'name_search': {
+                'value': '(.*[^A-Z0-9_])?UNIT[^A-Z0-9]{0,4}I([^A-Z0-9_].*)?',
+                'flags': 'NONE'}}})
+
+        (alone,) = filters('q=1')
+        self.assertEqual(alone['bool']['should'][0],
+                         {'wildcard': {'name_search': {'value': '*1*'}}})
+
+    def test_name_param_matches_per_word_too(self):
+        self.assertEqual(filters('name=b a')[0]['bool']['should'][0],
+                         filters('q=b a')[0]['bool']['should'][0])
+
+
+class TypoRetryTest(TestCase):
+    def test_a_word_long_enough_for_trigrams_can_be_retried(self):
+        self.assertTrue(typo_retry_possible(QueryDict('q=texprot')))
+
+    def test_short_words_ids_and_embeds_are_never_retried(self):
+        for query in ('q=abc', 'q=', 'q=US2020123ABCDEF',
+                      'q=texprot&embed=1',
+                      'q=a1 b2 c3 d4 e5 f6 g7 eight nine1 ten22 eleven '
+                      'twelve thirteen fourteen'):
+            with self.subTest(query):
+                self.assertFalse(typo_retry_possible(QueryDict(query)))
+
+    def test_best_match_scores_typos_itself(self):
+        self.assertFalse(
+            typo_retry_possible(QueryDict('q=texprot'), 'relevance'))
 
 
 class IdTest(FacilityFactoryMixin, TestCase):

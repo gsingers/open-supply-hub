@@ -18,6 +18,10 @@ from api.constants import FacilitiesQueryParams as P
 from api.facility_search.index_definition import NGRAM_SIZE
 from api.helpers.helpers import clean, format_custom_text
 from api.isic import isic_filter_columns, parse_isic_filter_values
+from api.models.facility.facility_manager_index_new import (
+    build_fuzzy_name_filter,
+    numeral_counterpart,
+)
 from api.os_id import string_matches_os_id_format
 from api.services.facility_processing_filter import FacilityProcessingFilter
 from api.services.facility_processing_query import FacilityProcessingQuery
@@ -57,16 +61,98 @@ def _wildcard_contains(field: str, value: str, **options) -> dict:
     return {'wildcard': {field: {'value': f'*{escaped}*', **options}}}
 
 
-def _name_substring(text: str) -> dict:
+def fold_tokens_like_postgres(tokens: List[str]) -> List[str]:
+    """UPPER(UNACCENT(token)) for each token, in one round trip."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ARRAY(SELECT UPPER(UNACCENT(t)) FROM unnest(%s::text[])'
+            ' WITH ORDINALITY AS u(t, n) ORDER BY n)', [tokens])
+        return cursor.fetchone()[0]
+
+
+def _folded_substring(folded: str) -> dict:
     """
-    The legacy UPPER(UNACCENT(name)) LIKE UPPER(UNACCENT('%text%')), on a
-    name_search field holding UPPER(UNACCENT(name)) from Postgres: a
-    phrase of trigrams, or a wildcard for terms shorter than a trigram.
+    LIKE '%folded%' on name_search, which holds UPPER(UNACCENT(name))
+    from Postgres: a phrase of trigrams, or a wildcard for terms shorter
+    than a trigram.
     """
-    folded = fold_like_postgres(text)
     if len(folded) >= NGRAM_SIZE:
         return {'match_phrase': {'name_search.trigram': folded}}
     return _wildcard_contains('name_search', folded)
+
+
+def _name_substring(text: str) -> dict:
+    """UPPER(UNACCENT(name)) LIKE UPPER(UNACCENT('%text%'))."""
+    return _folded_substring(fold_like_postgres(text))
+
+
+# Postgres regex word characters are letters, digits and underscore. On
+# the folded (upper-case, unaccented) name an ASCII class stands in for
+# them; a non-ASCII letter (Cyrillic, CJK) next to a roman numeral is the
+# one place the two can disagree.
+NON_WORD = '[^A-Z0-9_]'
+
+
+def _whole_word(pattern: str) -> dict:
+    """name ~* '\\m<pattern>\\M' on the folded name. Pattern is A-Z only."""
+    return {'regexp': {'name_search': {
+        'value': f'(.*{NON_WORD})?{pattern}({NON_WORD}.*)?',
+        'flags': 'NONE',
+    }}}
+
+
+# Postgres' `\munit[^a-z0-9]{0,4}i\M`: unit one written "Unit I".
+UNIT_ONE = _whole_word('UNIT[^A-Z0-9]{0,4}I')
+
+
+def _token_clause(token: str, folded: str, has_unit: bool) -> dict:
+    clause = _folded_substring(folded)
+    counterpart = numeral_counterpart(token)
+    if counterpart is not None:
+        # An arabic counterpart keeps substring semantics; a roman one
+        # matches whole words only ("IV" is inside "Private").
+        alternative = (_folded_substring(counterpart)
+                       if counterpart.isdigit() else _whole_word(counterpart))
+        return _any_of(clause, alternative)
+    if token == '1' and has_unit:
+        return _any_of(clause, UNIT_ONE)
+    return clause
+
+
+def _name_words(text: str) -> dict:
+    """
+    Postgres' build_name_token_filter: every whitespace-separated word of
+    `text` is a substring of the name, in any order, and a unit number
+    also matches its roman or arabic spelling (OSDEV-3790, OSDEV-3907).
+    """
+    tokens = text.split()
+    if not tokens:
+        return _name_substring(text)
+    has_unit = any(token.lower() == 'unit' for token in tokens)
+    clauses = [_token_clause(token, folded, has_unit) for token, folded
+               in zip(tokens, fold_tokens_like_postgres(tokens))]
+    return clauses[0] if len(clauses) == 1 else {'bool': {'filter': clauses}}
+
+
+def free_text(params) -> Optional[str]:
+    """`q` as Postgres reads it: None when q is an OS ID instead."""
+    text = params.get(P.Q)
+    if params.get(P.ID) is None and string_matches_os_id_format(text):
+        return None
+    return text
+
+
+def typo_retry_possible(params, sort_by: Optional[str] = None) -> bool:
+    """
+    Whether Postgres would retry `q` approximately (pg_trgm word
+    similarity, OSDEV-3906) were its words to match no name. The index
+    cannot reproduce that retry, so such a search that finds nothing is
+    answered by Postgres instead. Search UX "Best match" (sort_by
+    'relevance') scores q with its own typo tolerance, so it never is.
+    """
+    text = free_text(params)
+    return (bool(text) and P.EMBED not in params and sort_by != 'relevance'
+            and build_fuzzy_name_filter(text) is not None)
 
 
 def _native_name_substring(text: str) -> dict:
@@ -113,12 +199,23 @@ def _embed_custom_text(params, text: str) -> Optional[dict]:
 
 
 def text_match_clause(params, text: str) -> dict:
-    """The legacy unscored match for `q`: name substring, id, custom text."""
-    clauses = [_name_substring(text), {'term': {'os_id': text}}]
+    """The legacy unscored match for `q`: name words, id, custom text."""
+    clauses = [_name_words(text), {'term': {'os_id': text}}]
     custom = _embed_custom_text(params, text)
     if custom is not None:
         clauses.append(custom)
     return _any_of(*clauses)
+
+
+def name_match_query(params) -> dict:
+    """
+    What Postgres probes before retrying q approximately: the OS ID and
+    q clauses alone, without the other filters.
+    """
+    clauses, text = _os_id_clauses(params)
+    if text:
+        clauses.append(text_match_clause(params, text))
+    return {'bool': {'filter': clauses}}
 
 
 def _id_and_text(params) -> List[dict]:
@@ -128,7 +225,7 @@ def _id_and_text(params) -> List[dict]:
         clauses.append(text_match_clause(params, text))
     name = params.get(P.NAME)
     if name:
-        clauses.append(_any_of(_name_substring(name),
+        clauses.append(_any_of(_name_words(name),
                                {'term': {'os_id': name}}))
     return clauses
 
