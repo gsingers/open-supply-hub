@@ -681,10 +681,19 @@ class FacilitiesViewSet(ListModelMixin,
             page.data['is_same_contributor'] = is_same_contributor
             if opensearch_page is not None:
                 page.data['anonymised_only'] = opensearch_page.anonymised_only
+                if opensearch_page.highlights:
+                    # Search UX: matched text per result, keyed by OS ID.
+                    page.data['highlights'] = opensearch_page.highlights
+                if opensearch_page.facets is not None:
+                    # Search UX: facet counts from the same search.
+                    page.data['facets'] = opensearch_page.facets
                 return page
             page.data['anonymised_only'] = self.__is_anonymised_only(
                 queryset, flagged, page.data.get('count')
             )
+            if 'facet' in request.query_params:
+                # Postgres served the page: no counts that would match it.
+                page.data['facets'] = {'available': False}
             if map_search_backend.shadow_enabled():
                 shadow_list_search(
                     self, request, sort_by, flagged, page_queryset,
