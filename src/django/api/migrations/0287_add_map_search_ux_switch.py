@@ -21,7 +21,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ('api', '0286_add_map_opensearch_switches'),
+        ('api', '0294_merge_map_opensearch_upstream'),
     ]
 
     operations = [
