@@ -465,6 +465,21 @@ CACHES = {
     },
 }
 
+# OpenSearch client. The defaults are opensearch-py's own (10 s, 3 retries
+# on connection errors, none on timeouts); /map requests use a separate
+# no-retry client with MAP_OPENSEARCH_REQUEST_TIMEOUT_SECONDS.
+OPENSEARCH_TIMEOUT_SECONDS = float(
+    os.getenv('OPENSEARCH_TIMEOUT_SECONDS', 10)
+)
+OPENSEARCH_MAX_RETRIES = int(os.getenv('OPENSEARCH_MAX_RETRIES', 3))
+OPENSEARCH_POOL_MAXSIZE = int(os.getenv('OPENSEARCH_POOL_MAXSIZE', 25))
+
+# /map requests use a tighter per-request timeout than the client
+# default, so a slow cluster falls back to Postgres quickly.
+MAP_OPENSEARCH_REQUEST_TIMEOUT_SECONDS = float(
+    os.getenv('MAP_OPENSEARCH_REQUEST_TIMEOUT_SECONDS', 2)
+)
+
 WAFFLE_CACHE_NAME = 'waffle'
 # Switches are runtime controls, so bound staleness well below the
 # django-waffle default of 30 days.
