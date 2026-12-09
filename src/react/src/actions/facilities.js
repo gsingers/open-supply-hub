@@ -20,6 +20,7 @@ import {
 } from '../util/util';
 
 import { toggleFilterModal } from './ui';
+import { listFacetQuery } from '../util/searchUx';
 
 export const startFetchFacilities = createAction('START_FETCH_FACILITIES');
 export const failFetchFacilities = createAction('FAIL_FETCH_FACILITIES');
@@ -53,12 +54,19 @@ export function fetchFacilities({
         dispatch(fetchCurrentTileCacheKey());
         dispatch(startFetchFacilities());
 
+        const state = getState();
         const {
             filters,
             embeddedMap: { embed },
-        } = getState();
+        } = state;
 
-        const qs = createQueryStringFromSearchFilters(filters, embed, detail);
+        // Search UX: the facet counts come back with the page.
+        const qs = [
+            createQueryStringFromSearchFilters(filters, embed, detail),
+            listFacetQuery(state),
+        ]
+            .filter(Boolean)
+            .join('&');
         const hasAppliedFilters = hasAppliedSearchFilters(filters);
 
         return apiRequest
